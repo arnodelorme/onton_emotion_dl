@@ -10,13 +10,12 @@ import mne
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from scipy.signal import welch
 from sklearn.model_selection import KFold
 from torch.utils.data import DataLoader, Dataset
 
-from braindecode.preprocessing import Preprocessor, preprocess
+from braindecode.models import EEGNet
 from eegdash.dataset import DS003004
 
 # Constants
@@ -56,27 +55,6 @@ class SpectralDataset(Dataset):
         return self.features[idx], self.labels[idx]
 
 
-class SpectralClassifier(nn.Module):
-    """Simple classifier for spectral features (N_FREQS x N_CHANNELS)."""
-
-    def __init__(self, n_freqs=N_FREQS, n_channels=N_CHANNELS, n_classes=N_CLASSES):
-        super().__init__()
-        self.flatten = nn.Flatten()
-        self.fc1 = nn.Linear(n_freqs * n_channels, 128)
-        self.dropout1 = nn.Dropout(0.5)
-        self.fc2 = nn.Linear(128, 64)
-        self.dropout2 = nn.Dropout(0.5)
-        self.fc3 = nn.Linear(64, n_classes)
-
-    def forward(self, x):
-        x = self.flatten(x)
-        x = F.relu(self.fc1(x))
-        x = self.dropout1(x)
-        x = F.relu(self.fc2(x))
-        x = self.dropout2(x)
-        return self.fc3(x)
-
-
 def compute_welch_psd(data, sfreq, n_freqs=N_FREQS):
     """Compute Welch PSD with 1 Hz resolution.
 
@@ -89,8 +67,8 @@ def compute_welch_psd(data, sfreq, n_freqs=N_FREQS):
 
     Returns
     -------
-    log_psd : array (n_freqs, n_channels)
-        Log power spectral density
+    log_psd : array (n_channels, n_freqs)
+        Log power spectral density, formatted for SincShallowNet
     """
     n_channels = data.shape[0]
     nperseg = int(sfreq)  # 1 second windows for 1 Hz resolution
@@ -103,7 +81,7 @@ def compute_welch_psd(data, sfreq, n_freqs=N_FREQS):
         psd_selected = psd[freq_mask][:n_freqs]
         psd_all.append(psd_selected)
 
-    psd_array = np.array(psd_all).T  # (n_freqs, n_channels)
+    psd_array = np.array(psd_all)  # (n_channels, n_freqs)
     log_psd = np.log10(psd_array + 1e-10)  # Log transform
     return log_psd
 
@@ -231,7 +209,7 @@ all_labels = np.array(all_labels)
 print(f"Total samples: {len(all_labels)}")
 print(f"  Negative: {(all_labels == 0).sum()}")
 print(f"  Positive: {(all_labels == 1).sum()}")
-print(f"Feature shape: {all_features.shape} (samples, {N_FREQS} freqs, {N_CHANNELS} channels)")
+print(f"Feature shape: {all_features.shape} (samples, {N_CHANNELS} channels, {N_FREQS} freqs)")
 
 # Create dataset
 spectral_dataset = SpectralDataset(all_features, all_labels)
@@ -255,9 +233,13 @@ for fold, (train_idx, test_idx) in enumerate(kfold.split(range(len(spectral_data
     train_loader = DataLoader(train_ds, batch_size=32, shuffle=True)
     test_loader = DataLoader(test_ds, batch_size=32)
 
-    # Create model
-    model = SpectralClassifier()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+    # Create model (using EEGNet with spectral features)
+    model = EEGNet(
+        n_chans=N_CHANNELS,
+        n_outputs=N_CLASSES,
+        n_times=N_FREQS,  # Treat frequency bins as "time" dimension
+    )
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
 
     # Train for 5 epochs
     model.train()
