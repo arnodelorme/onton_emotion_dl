@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Data (large files)
+data/
+*.set
+*.fdt
+*.edf
+*.bdf
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Project
+temp/
+*.log
+.DS_Store
+
+# Context files (local workflow)
+.context/
